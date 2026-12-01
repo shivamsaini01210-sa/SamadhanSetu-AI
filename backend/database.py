@@ -348,3 +348,15 @@ class Database:
                 (limit,),
             ).fetchall()
             return [dict(r) for r in rows]
+
+    def reset_to_seed(self):
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                DELETE FROM grievances;
+                DELETE FROM clusters;
+                DELETE FROM officer_feedback;
+                DELETE FROM audit_log;
+                """
+            )
+        self._seed_if_empty()

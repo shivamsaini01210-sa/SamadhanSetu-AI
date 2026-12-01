@@ -254,6 +254,78 @@ def make_handler(db: Database):
                 self._send_json({"feedback": fb, "audit": audit})
                 return
 
+            if path == "/api/dataset/import":
+                rows = payload.get("records")
+                if not isinstance(rows, list) or not rows:
+                    self._send_json({"error": "records array is required"}, status=400)
+                    return
+
+                corpus = db.get_grievances()
+                imported = []
+                total_pii = 0
+                for idx, item in enumerate(rows[:250]):
+                    raw_text = (item.get("raw_text") or item.get("text") or "").strip()
+                    if not raw_text:
+                        continue
+                    district = (item.get("district") or "Bhopal").strip()
+                    ward = (item.get("ward") or "Kolar Ward 80").strip()
+                    pii = nlp_service.redact_pii(raw_text)
+                    total_pii += pii["piiCount"]
+                    cls = nlp_service.classify_grievance(raw_text)
+                    cid = (item.get("true_cluster_id") or "").strip() or (cls["clusterId"] if cls["clusterId"] != "RC-GEN-00" else "RC-PHE-01")
+                    new_id = (item.get("id") or "").strip() or f"CM181-IMP-{1500 + len(corpus) + idx}"
+                    is_rep = str(item.get("is_repeat", "")).lower() in ("1", "true", "yes") or bool(item.get("reopen_count", 0))
+                    cosmetic = str(item.get("cosmetic_closure_flag", "")).lower() in ("1", "true", "yes")
+                    ticket = {
+                        "id": new_id,
+                        "created_at": (item.get("created_at") or datetime.now().strftime("%Y-%m-%d %H:%M")).strip(),
+                        "week": int(item.get("week") or 10),
+                        "district": district,
+                        "ward": ward,
+                        "lat": None,
+                        "lon": None,
+                        "language": item.get("language") or cls["language"],
+                        "channel": item.get("channel") or "Batch CSV/JSON Import",
+                        "stt_consented": True,
+                        "raw_text": pii["redactedText"],
+                        "true_department": item.get("true_department") or cls["department"],
+                        "true_category": item.get("true_category") or cls["category"],
+                        "true_cluster_id": cid,
+                        "status": item.get("status") or ("Reopened" if is_rep else "In Progress"),
+                        "reopen_count": int(item.get("reopen_count") or (1 if is_rep else 0)),
+                        "is_repeat": is_rep,
+                        "parent_ticket_id": item.get("parent_ticket_id"),
+                        "resolution_note": item.get("resolution_note") or "Imported with automated PII redaction",
+                        "resolution_hours": int(item.get("resolution_hours") or 12),
+                        "field_artifact_verified": str(item.get("field_artifact_verified", "")).lower() in ("1", "true", "yes"),
+                        "cosmetic_closure_flag": cosmetic,
+                    }
+                    try:
+                        db.insert_grievance(ticket)
+                        imported.append(ticket)
+                    except Exception:
+                        continue
+
+                audit = db.add_audit(
+                    "DATASET_IMPORTED",
+                    "Batch Guardrail Importer",
+                    f"{total_pii} PII token(s) redacted",
+                    f"Imported {len(imported)} de-identified records into SQLite.",
+                )
+                self._send_json({"importedCount": len(imported), "piiRedacted": total_pii, "audit": audit}, status=201)
+                return
+
+            if path == "/api/dataset/reset":
+                db.reset_to_seed()
+                audit = db.add_audit(
+                    "DATASET_RESET",
+                    "Demo Controller",
+                    "Verified Redacted",
+                    "Reset SQLite database to baseline 165-ticket CM Helpline 181 seed.",
+                )
+                self._send_json({"ok": True, "audit": audit})
+                return
+
             self._send_json({"error": "Not found"}, status=404)
 
     return SamadhanHandler

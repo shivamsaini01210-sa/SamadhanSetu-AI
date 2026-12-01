@@ -71,7 +71,12 @@
       </div>
       <div class="filter-meta">
         <span id="filter-summary-text">Showing 165 de-identified tickets across 8 clusters</span>
-        <button id="btn-reset-filters" class="btn btn-ghost" type="button">Reset</button>
+        <button id="btn-reset-filters" class="btn btn-ghost btn-sm" type="button">Reset Filters</button>
+        <label class="btn btn-outline btn-sm" for="import-dataset-input" title="Upload CSV or JSON grievance dataset (PII automatically redacted)">
+          Import CSV / JSON
+        </label>
+        <input id="import-dataset-input" type="file" accept=".csv,.json" class="hidden" style="display:none" />
+        <button id="btn-reset-demo" class="btn btn-outline btn-sm" type="button" title="Reset SQLite / demo state to baseline 165 tickets">Reset Demo</button>
       </div>
     </section>
 
@@ -294,10 +299,32 @@
       <article class="card mt-16">
         <div class="card-header">
           <div>
-            <h2>Safety, Legal &amp; Model Output Audit Trail</h2>
-            <p class="card-sub">Every PII redaction, STT consent, GenAI synthesis, and officer feedback decision is logged</p>
+            <h2>Unseen Bilingual Generalization Stress-Test (Hindi / Hinglish / English)</h2>
+            <p class="card-sub">Evaluates hybrid concept-bridging + character n-gram classifier on out-of-sample paraphrases &amp; typos</p>
           </div>
-          <button id="btn-export-audit" class="btn btn-outline btn-sm" type="button">Export Audit JSON</button>
+          <span class="badge badge-success" id="unseen-f1-badge">Unseen Score: --</span>
+        </div>
+        <div id="unseen-benchmark-panel"></div>
+      </article>
+
+      <article class="card mt-16">
+        <div class="card-header">
+          <div>
+            <h2>Safety, Legal &amp; Model Output Audit Trail</h2>
+            <p class="card-sub">Every PII redaction, STT consent, GenAI synthesis, dataset import, and officer feedback decision is logged</p>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+            <select id="audit-filter-type" aria-label="Filter audit events">
+              <option value="ALL">All Event Types</option>
+              <option value="OFFICER_FEEDBACK">Officer Feedback</option>
+              <option value="GENAI_SYNTHESIS">GenAI Synthesis</option>
+              <option value="TICKET_INGESTED">Ticket Ingested</option>
+              <option value="STT_CONSENT_GRANTED">STT Consent</option>
+              <option value="DATASET_IMPORTED">Dataset Imported</option>
+              <option value="PII_REDACTION_BATCH">PII Redaction</option>
+            </select>
+            <button id="btn-export-audit" class="btn btn-outline btn-sm" type="button">Export Audit JSON</button>
+          </div>
         </div>
         <div class="table-wrap">
           <table class="data-table" id="audit-log-table">

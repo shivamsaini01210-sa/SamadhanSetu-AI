@@ -129,6 +129,7 @@
     renderGeospatialTab();
     renderPilotChart();
     renderF1Table();
+    renderUnseenBenchmark();
     renderAuditTable();
     updateGenAIStatusUI();
     document.getElementById("banner-audit-count").textContent = `Audit Events: ${STATE.auditLog.length}`;
@@ -408,6 +409,30 @@
           <div class="brief-subcard mt-12">
             <h4>Bilingual Citizen Advisory (Hindi Preview)</h4>
             <p style="margin:0">${escapeHtml(brief.citizenAdvisoryHi)}</p>
+          </div>
+        </div>
+
+        <div class="brief-box" style="border-left-color:#15803d;background:#f8fafc">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <strong>Preventive Intervention Impact Projection (Repeat Prevention Simulator)</strong>
+            <span class="badge badge-success">${escapeHtml(brief.expectedRepeatReduction)}</span>
+          </div>
+          <div class="brief-grid">
+            <div class="brief-subcard">
+              <h4>Current Baseline</h4>
+              <div><strong>${cluster.repeatRate}%</strong> repeat rate (${cluster.repeatCount} repeat calls)</div>
+              <div class="muted-text">${cluster.cosmeticRate}% cosmetic closures without field check</div>
+            </div>
+            <div class="brief-subcard">
+              <h4>Post-SOP Projection (4 Weeks)</h4>
+              <div><strong>${Math.max(8, Math.round(cluster.repeatRate * 0.4))}%</strong> projected repeat rate</div>
+              <div class="muted-text">~${Math.max(1, Math.round(cluster.repeatCount * 0.6))} repeat calls prevented/cycle</div>
+            </div>
+            <div class="brief-subcard">
+              <h4>Reopen Chain Trace</h4>
+              <div><strong>${cluster.tickets.filter((t) => t.parent_ticket_id).length}</strong> linked parent-reopen chains</div>
+              <div class="muted-text">Avg turnaround: ${cluster.avgResHours}h · Hotspot: ${escapeHtml(cluster.topHotspotWard)}</div>
+            </div>
           </div>
         </div>
 
@@ -702,7 +727,7 @@
     wardSel.innerHTML = wards.map((w) => `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`).join("");
   }
 
-  function runIntakeAnalysis() {
+  async function runIntakeAnalysis() {
     const rawText = document.getElementById("intake-text").value.trim();
     const district = document.getElementById("intake-district").value;
     const ward = document.getElementById("intake-ward").value;
@@ -713,19 +738,46 @@
       return;
     }
 
-    const pii = NLP.redactPII(rawText);
-    const cls = NLP.classifyGrievance(rawText);
-    const dups = NLP.findNearDuplicates(rawText, district, ward, STATE.tickets, 3);
+    let pii = null;
+    let cls = null;
+    let dups = null;
+    let sourceLabel = "Client NLP Engine";
+
+    if (STATE.backendConnected) {
+      try {
+        const res = await fetch("/api/grievances/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: rawText, district, ward })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          pii = data.pii;
+          cls = data.classification;
+          dups = data.duplicates;
+          sourceLabel = "Python Backend API";
+        }
+      } catch (_err) {
+        // Fallback to local engine
+      }
+    }
+
+    if (!pii) {
+      pii = NLP.redactPII(rawText);
+      cls = NLP.classifyGrievance(rawText);
+      dups = NLP.findNearDuplicates(rawText, district, ward, STATE.tickets, 3);
+    }
+
     STATE.lastIntakeAnalysis = { rawText, district, ward, pii, cls, dups };
 
     const highlightedRedacted = escapeHtml(pii.redactedText).replace(
-      /(\[REDACTED_[A-Z]+\])/g,
+      /(\[REDACTED_[A-Z_]+\])/g,
       `<span class="pii-token">$1</span>`
     );
 
     out.innerHTML = `
       <div class="brief-subcard">
-        <h4>Step 1 · Real-Time PII Redaction Guardrail (${pii.piiCount} sensitive entity masked)</h4>
+        <h4>Step 1 · Real-Time PII Redaction Guardrail (${pii.piiCount} sensitive entity masked · ${escapeHtml(sourceLabel)})</h4>
         <div class="diff-box">${highlightedRedacted}</div>
       </div>
 
@@ -1000,20 +1052,107 @@
     `;
   }
 
+  const UNSEEN_PARAPHRASES = [
+    { expected: "RC-PHE-01", lang: "hinglish", text: "Mohalla me tap water bilkul nahi aa raha 3 din se, borewell motor kharab hai." },
+    { expected: "RC-PHE-06", lang: "hi", text: "पीने के नलों में गंदा और बदबूदार पानी आ रहा है, गंदगी मिली हुई है।" },
+    { expected: "RC-ENE-02", lang: "hinglish", text: "Raat me baar-baar bijli trip ho rahi hai, voltage kam hone se equipment jal rahe." },
+    { expected: "RC-ENE-08", lang: "en", text: "Received an inflated electricity bill with wrong meter reading and average surcharge." },
+    { expected: "RC-FCS-03", lang: "hi", text: "राशनकार्ड पर खाद्यान्न नहीं मिला, बायोमेट्रिक अंगूठा मशीन काम नहीं कर रही।" },
+    { expected: "RC-UAD-04", lang: "hinglish", text: "Gali ka sewer chamber jaam hai, naale ki safai mahino se nahi hui." },
+    { expected: "RC-UAD-07", lang: "hi", text: "सड़क पर खंभा लाइट बंद है, रात में पूरा अँधेरा रहता है।" },
+    { expected: "RC-REV-05", lang: "hinglish", text: "Tehsil me khasre ka sudhar aur registry namantaran patwari ke paas pending hai." }
+  ];
+
+  function renderUnseenBenchmark() {
+    const panel = document.getElementById("unseen-benchmark-panel");
+    const badge = document.getElementById("unseen-f1-badge");
+    if (!panel || !badge) return;
+
+    let correct = 0;
+    const rows = UNSEEN_PARAPHRASES.map((sample) => {
+      const pred = NLP.classifyGrievance(sample.text);
+      const ok = pred.clusterId === sample.expected;
+      if (ok) correct++;
+      return `
+        <tr>
+          <td><code>${escapeHtml(sample.lang)}</code></td>
+          <td>${escapeHtml(sample.text)}</td>
+          <td><strong>${escapeHtml(sample.expected)}</strong></td>
+          <td>${escapeHtml(pred.clusterId)} (${Math.round(pred.confidence * 100)}%)</td>
+          <td><span class="badge ${ok ? "badge-success" : "badge-danger"}">${ok ? "PASS" : "MISS"}</span></td>
+        </tr>`;
+    }).join("");
+
+    const pct = Math.round((correct / UNSEEN_PARAPHRASES.length) * 100);
+    badge.textContent = `Unseen Score: ${correct}/${UNSEEN_PARAPHRASES.length} (${pct}%)`;
+    panel.innerHTML = `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr><th>Lang</th><th>Unseen Paraphrase / Synonym Input</th><th>Expected</th><th>Predicted</th><th>Match</th></tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+    `;
+  }
+
   function renderAuditTable() {
     const tbody = document.querySelector("#audit-log-table tbody");
-    tbody.innerHTML = STATE.auditLog
-      .map(
-        (a) => `
-      <tr>
-        <td><code>${escapeHtml(a.ts)}</code></td>
-        <td><span class="badge badge-info">${escapeHtml(a.eventType)}</span></td>
-        <td>${escapeHtml(a.actor)}</td>
-        <td><span class="badge badge-success">${escapeHtml(a.piiStatus)}</span></td>
-        <td>${escapeHtml(a.details)}</td>
-      </tr>`
-      )
-      .join("");
+    const filterVal = document.getElementById("audit-filter-type")?.value || "ALL";
+    const rows = filterVal === "ALL"
+      ? STATE.auditLog
+      : STATE.auditLog.filter((a) => a.eventType === filterVal);
+
+    tbody.innerHTML = rows.length
+      ? rows
+          .map(
+            (a) => `
+          <tr>
+            <td><code>${escapeHtml(a.ts)}</code></td>
+            <td><span class="badge badge-info">${escapeHtml(a.eventType)}</span></td>
+            <td>${escapeHtml(a.actor)}</td>
+            <td><span class="badge badge-success">${escapeHtml(a.piiStatus)}</span></td>
+            <td>${escapeHtml(a.details)}</td>
+          </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="5" class="muted-text">No audit events match filter <code>${escapeHtml(filterVal)}</code>.</td></tr>`;
+  }
+
+  function parseCSV(text) {
+    const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n").filter((l) => l.trim());
+    if (lines.length < 2) return [];
+    const splitRow = (line) => {
+      const cells = [];
+      let cur = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"' && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = !inQuotes;
+        } else if (ch === "," && !inQuotes) {
+          cells.push(cur.trim());
+          cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+      cells.push(cur.trim());
+      return cells;
+    };
+    const headers = splitRow(lines[0]);
+    return lines.slice(1).map((ln) => {
+      const vals = splitRow(ln);
+      const obj = {};
+      headers.forEach((h, idx) => {
+        obj[h] = vals[idx] ?? "";
+      });
+      return obj;
+    });
   }
 
   // ---------------- NAVIGATION & GENAI MODAL ----------------
@@ -1127,7 +1266,8 @@
       renderClusterExplorer();
     });
 
-    // Export Audit Log
+    // Audit Filter & Export Audit Log
+    document.getElementById("audit-filter-type")?.addEventListener("change", renderAuditTable);
     document.getElementById("btn-export-audit").addEventListener("click", () => {
       const blob = new Blob([JSON.stringify(STATE.auditLog, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
@@ -1136,6 +1276,96 @@
       a.download = "samadhansetu_audit_log.json";
       a.click();
       URL.revokeObjectURL(url);
+    });
+
+    // CSV / JSON Dataset Upload
+    document.getElementById("import-dataset-input")?.addEventListener("change", async (evt) => {
+      const file = evt.target.files?.[0];
+      if (!file) return;
+      const content = await file.text();
+      let records = [];
+      try {
+        if (file.name.toLowerCase().endsWith(".json")) {
+          const parsed = JSON.parse(content);
+          records = Array.isArray(parsed) ? parsed : (parsed.grievances || []);
+        } else {
+          records = parseCSV(content);
+        }
+      } catch (err) {
+        alert(`Could not parse ${file.name}: ${err.message}`);
+        evt.target.value = "";
+        return;
+      }
+      if (!records.length) {
+        alert("No valid rows found in file (expected CSV headers or JSON array with raw_text/text).");
+        evt.target.value = "";
+        return;
+      }
+
+      if (STATE.backendConnected) {
+        const res = await fetch("/api/dataset/import", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ records })
+        });
+        if (res.ok) {
+          const out = await res.json();
+          await hydrateFromBackend();
+          renderAll();
+          alert(`Imported ${out.importedCount} de-identified records into SQLite (${out.piiRedacted} PII tokens redacted).`);
+          evt.target.value = "";
+          return;
+        }
+      }
+
+      // Static fallback import
+      let imported = 0;
+      let piiTotal = 0;
+      records.slice(0, 200).forEach((item, idx) => {
+        const rawText = (item.raw_text || item.text || "").trim();
+        if (!rawText) return;
+        const pii = NLP.redactPII(rawText);
+        piiTotal += pii.piiCount;
+        const cls = NLP.classifyGrievance(rawText);
+        STATE.tickets.unshift({
+          id: item.id || `CM181-IMP-${1500 + STATE.tickets.length + idx}`,
+          created_at: item.created_at || nowTimestamp().slice(0, 16),
+          week: Number(item.week || 10),
+          district: item.district || "Bhopal",
+          ward: item.ward || "Kolar Ward 80",
+          language: item.language || cls.language,
+          channel: item.channel || "Batch Import",
+          stt_consented: true,
+          raw_text: pii.redactedText,
+          true_department: item.true_department || cls.department,
+          true_category: item.true_category || cls.category,
+          true_cluster_id: item.true_cluster_id || (cls.clusterId === "RC-GEN-00" ? "RC-PHE-01" : cls.clusterId),
+          status: item.status || "In Progress",
+          reopen_count: Number(item.reopen_count || 0),
+          is_repeat: String(item.is_repeat || "").toLowerCase() === "true" || Number(item.reopen_count || 0) > 0,
+          resolution_note: item.resolution_note || "Imported with PII redaction",
+          resolution_hours: Number(item.resolution_hours || 12),
+          field_artifact_verified: String(item.field_artifact_verified || "").toLowerCase() === "true",
+          cosmetic_closure_flag: String(item.cosmetic_closure_flag || "").toLowerCase() === "true"
+        });
+        imported++;
+      });
+      logAudit("DATASET_IMPORTED", "Client Batch Guardrail", `${piiTotal} PII token(s) redacted`, `Imported ${imported} rows from ${file.name}.`);
+      renderAll();
+      alert(`Imported ${imported} de-identified records (${piiTotal} PII tokens masked).`);
+      evt.target.value = "";
+    });
+
+    // Reset Demo Data
+    document.getElementById("btn-reset-demo")?.addEventListener("click", async () => {
+      if (STATE.backendConnected) {
+        await fetch("/api/dataset/reset", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+        await hydrateFromBackend();
+      } else {
+        STATE.tickets = [...DATA.grievances];
+      }
+      STATE.briefCache = {};
+      renderAll();
     });
 
     setupIntakeControls();

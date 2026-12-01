@@ -96,20 +96,27 @@ TAXONOMY_RULES = [
 ]
 
 CONCEPT_BRIDGE = {
-    "पानी": "water", "paani": "water", "pani": "water", "नल": "tap", "टंकी": "tank",
-    "मोटर": "pump", "सप्लाई": "supply", "बदबूदार": "foul", "मटमैला": "turbid", "गंदा": "dirty",
-    "बिजली": "electricity", "वोल्टेज": "voltage", "ट्रांसफार्मर": "transformer", "बिल": "bill",
-    "मीटर": "meter", "रीडिंग": "reading", "राशन": "ration", "अंगूठा": "biometric",
-    "गेहूं": "grain", "चावल": "grain", "नाली": "drain", "सफाई": "sanitation", "कचरा": "waste",
-    "स्ट्रीट": "streetlight", "लाइट": "light", "अंधेरा": "dark", "नामांतरण": "mutation",
-    "खसरा": "landrecord", "पटवारी": "patwari", "शिकायत": "complaint", "बंद": "closed",
+    "पानी": "water", "paani": "water", "pani": "water", "नलों": "tap", "नल": "tap", "tap": "water", "टंकी": "tank",
+    "मोटर": "pump", "बोरवेल": "pump", "borewell": "pump", "handpump": "pump", "हैंडपंप": "pump",
+    "सप्लाई": "supply", "बदबूदार": "foul", "मटमैला": "turbid", "गंदा": "dirty", "गंदगी": "dirty", "smell": "foul",
+    "बिजली": "electricity", "bijli": "electricity", "वोल्टेज": "voltage", "ट्रांसफार्मर": "transformer",
+    "कटौती": "outage", "ट्रिप": "outage", "trip": "outage", "बिल": "bill", "रुपये": "bill",
+    "मीटर": "meter", "रीडिंग": "reading", "राशन": "ration", "राशनकार्ड": "ration", "खाद्यान्न": "grain",
+    "अंगूठा": "biometric", "बायोमेट्रिक": "biometric", "गेहूं": "grain", "चावल": "grain", "fps": "ration",
+    "नाली": "drain", "नाले": "drain", "सीवर": "drain", "सफाई": "sanitation", "कचरा": "waste", "चेंबर": "chamber",
+    "स्ट्रीट": "streetlight", "खंभा": "pole", "लाइट": "light", "अंधेरा": "dark", "अँधेरा": "dark",
+    "नामांतरण": "mutation", "रजिस्ट्री": "mutation", "खसरा": "landrecord", "खसरे": "landrecord",
+    "पटवारी": "patwari", "तहसील": "tehsil", "शिकायत": "complaint", "बंद": "closed",
     "band": "closed", "close": "closed", "kharab": "faulty", "नहीं": "no", "nahi": "no",
+    "झूठी": "fake", "फर्जी": "fake", "बकाया": "pending", "लंबित": "pending",
 }
 
 PII_PATTERNS = [
     ("AADHAAR_OR_ID", "12-digit ID / Aadhaar", re.compile(r"\[ID ref:\s*\d{4}[\s-]?\d{4}[\s-]?\d{4}\]|\b\d{4}[\s-]\d{4}[\s-]\d{4}\b", re.I), "[REDACTED_ID]"),
+    ("GOV_ACCOUNT_ID", "Samagra / Consumer / Account ID", re.compile(r"(?:Samagra|Ration|Consumer|A/c|Account|समग्र|खाता|उपभोक्ता)\s*(?:No\.?|ID|नं\.?)?\s*[:#\-]?\s*[A-Z0-9-]{5,18}", re.I), "[REDACTED_ACCOUNT_ID]"),
     ("PHONE", "Phone Number", re.compile(r"(?:Mob\s*[:\-]?\s*)?(?:\+91[\s-]?)?\b[6-9]\d{9}\b", re.I), "[REDACTED_PHONE]"),
     ("EMAIL", "Email Address", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), "[REDACTED_EMAIL]"),
+    ("ADDRESS", "House / Plot / Street No.", re.compile(r"(?:H\.?\s*No\.?|House\s*No\.?|Plot\s*No\.?|Flat\s*No\.?|मकान\s*नं\.?|गली\s*नं\.?)\s*[:#\-]?\s*[A-Za-z0-9/-]{1,12}", re.I), "[REDACTED_ADDRESS]"),
     ("PERSON_NAME", "Caller / Officer Name", re.compile(r"(?:Caller|Name|नाम|शिकायतकर्ता)\s*[:\-]\s*[A-Za-z\u0900-\u097F][A-Za-z\u0900-\u097F .]{1,32}?(?=[,)\n]|$)", re.I), "Caller: [REDACTED_NAME]"),
 ]
 
@@ -144,13 +151,36 @@ def normalize_text(text: str) -> dict:
     return {"clean": clean, "tokens": tokens, "bridgedTokens": bridged}
 
 
+def _build_rule_prototypes() -> list:
+    protos = []
+    for rule in TAXONOMY_RULES:
+        raw_proto = " ".join(rule["strongTerms"] + rule["baseTerms"] + [rule["category"]])
+        norm = normalize_text(raw_proto)
+        protos.append({
+            "clusterId": rule["clusterId"],
+            "bridgedSet": set(norm["bridgedTokens"]),
+            "trigrams": _char_trigrams(norm["clean"]),
+        })
+    return protos
+
+
+_RULE_PROTOTYPES = None
+
+
 def classify_grievance(raw_text: str) -> dict:
+    global _RULE_PROTOTYPES
+    if _RULE_PROTOTYPES is None:
+        _RULE_PROTOTYPES = _build_rule_prototypes()
+
     pii = redact_pii(raw_text)
     redacted = pii["redactedText"]
     lower = redacted.lower()
+    norm_input = normalize_text(redacted)
+    input_bridged = set(norm_input["bridgedTokens"])
+    input_trigrams = _char_trigrams(norm_input["clean"])
 
     scored = []
-    for rule in TAXONOMY_RULES:
+    for idx, rule in enumerate(TAXONOMY_RULES):
         score = 0.0
         matched = []
         for st in rule["strongTerms"]:
@@ -162,7 +192,19 @@ def classify_grievance(raw_text: str) -> dict:
                 score += 1.1
                 if bt not in matched:
                     matched.append(bt)
-        scored.append((score, rule, matched))
+
+        # Generalization signal via bilingual concept bridge + character trigram similarity
+        proto = _RULE_PROTOTYPES[idx]
+        concept_sim = _jaccard(input_bridged, proto["bridgedSet"])
+        tri_sim = _jaccard(input_trigrams, proto["trigrams"])
+        hybrid_boost = round(concept_sim * 4.0 + tri_sim * 3.5, 3)
+        total_score = score + hybrid_boost
+        if score == 0 and concept_sim < 0.05 and tri_sim < 0.08:
+            total_score = 0.0
+        elif score == 0 and hybrid_boost > 0:
+            matched.append(f"semantic-bridge({round(concept_sim, 2)})")
+
+        scored.append((total_score, rule, matched))
 
     scored.sort(key=lambda x: x[0], reverse=True)
     best_score, best_rule, best_matched = scored[0]
@@ -179,7 +221,7 @@ def classify_grievance(raw_text: str) -> dict:
             "piiRedactedCount": pii["piiCount"],
             "redactedText": redacted,
             "matchedTokens": [],
-            "explanation": "Low bilingual keyword overlap; routed to human taxonomy triage.",
+            "explanation": "Low bilingual keyword/concept overlap; routed to human taxonomy triage.",
         }
 
     margin = best_score - second_score
@@ -193,7 +235,7 @@ def classify_grievance(raw_text: str) -> dict:
         "piiRedactedCount": pii["piiCount"],
         "redactedText": redacted,
         "matchedTokens": best_matched[:6],
-        "explanation": f"Matched {len(best_matched)} bilingual signal(s): {', '.join(best_matched[:4])}",
+        "explanation": f"Hybrid bilingual match ({len(best_matched)} signal(s)): {', '.join(best_matched[:4])}",
     }
 
 

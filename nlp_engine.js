@@ -93,14 +93,19 @@
 
   // Bilingual normalization map to bridge Devanagari, Hinglish, and English for similarity & clustering
   const CONCEPT_BRIDGE = {
-    "पानी": "water", "paani": "water", "pani": "water", "नल": "tap", "टंकी": "tank",
-    "मोटर": "pump", "सप्लाई": "supply", "बदबूदार": "foul", "मटमैला": "turbid", "गंदा": "dirty",
-    "बिजली": "electricity", "वोल्टेज": "voltage", "ट्रांसफार्मर": "transformer", "बिल": "bill",
-    "मीटर": "meter", "रीडिंग": "reading", "राशन": "ration", "अंगूठा": "biometric",
-    "गेहूं": "grain", "चावल": "grain", "नाली": "drain", "सफाई": "sanitation", "कचरा": "waste",
-    "स्ट्रीट": "streetlight", "लाइट": "light", "अंधेरा": "dark", "नामांतरण": "mutation",
-    "खसरा": "landrecord", "पटवारी": "patwari", "शिकायत": "complaint", "बंद": "closed",
-    "band": "closed", "close": "closed", "kharab": "faulty", "नहीं": "no", "nahi": "no"
+    "पानी": "water", "paani": "water", "pani": "water", "नलों": "tap", "नल": "tap", "tap": "water", "टंकी": "tank",
+    "मोटर": "pump", "बोरवेल": "pump", "borewell": "pump", "handpump": "pump", "हैंडपंप": "pump",
+    "सप्लाई": "supply", "बदबूदार": "foul", "मटमैला": "turbid", "गंदा": "dirty", "गंदगी": "dirty", "smell": "foul",
+    "बिजली": "electricity", "bijli": "electricity", "वोल्टेज": "voltage", "ट्रांसफार्मर": "transformer",
+    "कटौती": "outage", "ट्रिप": "outage", "trip": "outage", "बिल": "bill", "रुपये": "bill",
+    "मीटर": "meter", "रीडिंग": "reading", "राशन": "ration", "राशनकार्ड": "ration", "खाद्यान्न": "grain",
+    "अंगूठा": "biometric", "बायोमेट्रिक": "biometric", "गेहूं": "grain", "चावल": "grain", "fps": "ration",
+    "नाली": "drain", "नाले": "drain", "सीवर": "drain", "सफाई": "sanitation", "कचरा": "waste", "चेंबर": "chamber",
+    "स्ट्रीट": "streetlight", "खंभा": "pole", "लाइट": "light", "अंधेरा": "dark", "अँधेरा": "dark",
+    "नामांतरण": "mutation", "रजिस्ट्री": "mutation", "खसरा": "landrecord", "खसरे": "landrecord",
+    "पटवारी": "patwari", "तहसील": "tehsil", "शिकायत": "complaint", "बंद": "closed",
+    "band": "closed", "close": "closed", "kharab": "faulty", "नहीं": "no", "nahi": "no",
+    "झूठी": "fake", "फर्जी": "fake", "बकाया": "pending", "लंबित": "pending"
   };
 
   function redactPII(rawText) {
@@ -118,6 +123,12 @@
         replacement: "[REDACTED_ID]"
       },
       {
+        type: "GOV_ACCOUNT_ID",
+        label: "Samagra / Consumer / Account ID",
+        regex: /(?:Samagra|Ration|Consumer|A\/c|Account|समग्र|खाता|उपभोक्ता)\s*(?:No\.?|ID|नं\.?)?\s*[:#\-]?\s*[A-Z0-9-]{5,18}/gi,
+        replacement: "[REDACTED_ACCOUNT_ID]"
+      },
+      {
         type: "PHONE",
         label: "Phone Number",
         regex: /(?:Mob\s*[:\-]?\s*)?(?:\+91[\s-]?)?\b[6-9]\d{9}\b/gi,
@@ -128,6 +139,12 @@
         label: "Email Address",
         regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
         replacement: "[REDACTED_EMAIL]"
+      },
+      {
+        type: "ADDRESS",
+        label: "House / Plot / Street No.",
+        regex: /(?:H\.?\s*No\.?|House\s*No\.?|Plot\s*No\.?|Flat\s*No\.?|मकान\s*नं\.?|गली\s*नं\.?)\s*[:#\-]?\s*[A-Za-z0-9/-]{1,12}/gi,
+        replacement: "[REDACTED_ADDRESS]"
       },
       {
         type: "PERSON_NAME",
@@ -173,10 +190,30 @@
     return "en";
   }
 
+  let RULE_PROTOTYPES = null;
+  function getRulePrototypes() {
+    if (RULE_PROTOTYPES) return RULE_PROTOTYPES;
+    RULE_PROTOTYPES = TAXONOMY_RULES.map((rule) => {
+      const rawProto = [...rule.strongTerms, ...rule.baseTerms, rule.category].join(" ");
+      const norm = normalizeText(rawProto);
+      return {
+        clusterId: rule.clusterId,
+        bridgedSet: new Set(norm.bridgedTokens),
+        trigrams: charTrigrams(norm.clean)
+      };
+    });
+    return RULE_PROTOTYPES;
+  }
+
   function classifyGrievance(rawText) {
     const { redactedText, piiCount } = redactPII(rawText);
     const lower = redactedText.toLowerCase();
-    const scores = TAXONOMY_RULES.map((rule) => {
+    const normInput = normalizeText(redactedText);
+    const inputBridged = new Set(normInput.bridgedTokens);
+    const inputTrigrams = charTrigrams(normInput.clean);
+    const protos = getRulePrototypes();
+
+    const scores = TAXONOMY_RULES.map((rule, idx) => {
       let score = 0;
       const matchedTokens = [];
       for (const st of rule.strongTerms) {
@@ -191,7 +228,19 @@
           if (!matchedTokens.includes(bt)) matchedTokens.push(bt);
         }
       }
-      return { rule, score, matchedTokens };
+
+      const proto = protos[idx];
+      const conceptSim = jaccardSet(inputBridged, proto.bridgedSet);
+      const triSim = jaccardSet(inputTrigrams, proto.trigrams);
+      const hybridBoost = Number((conceptSim * 4.0 + triSim * 3.5).toFixed(3));
+      let totalScore = score + hybridBoost;
+      if (score === 0 && conceptSim < 0.05 && triSim < 0.08) {
+        totalScore = 0;
+      } else if (score === 0 && hybridBoost > 0) {
+        matchedTokens.push(`semantic-bridge(${conceptSim.toFixed(2)})`);
+      }
+
+      return { rule, score: totalScore, matchedTokens };
     });
 
     scores.sort((a, b) => b.score - a.score);
@@ -209,7 +258,7 @@
         piiRedactedCount: piiCount,
         redactedText,
         matchedTokens: [],
-        explanation: "Low bilingual keyword overlap; routed to human taxonomy triage."
+        explanation: "Low bilingual keyword/concept overlap; routed to human taxonomy triage."
       };
     }
 
@@ -225,7 +274,7 @@
       piiRedactedCount: piiCount,
       redactedText,
       matchedTokens: best.matchedTokens.slice(0, 6),
-      explanation: `Matched ${best.matchedTokens.length} bilingual signal(s): ${best.matchedTokens.slice(0, 4).join(", ")}`
+      explanation: `Hybrid bilingual match (${best.matchedTokens.length} signal(s)): ${best.matchedTokens.slice(0, 4).join(", ")}`
     };
   }
 

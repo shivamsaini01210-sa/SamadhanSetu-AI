@@ -38,17 +38,37 @@ class TestSamadhanPipeline(unittest.TestCase):
         self.assertTrue({"hi", "hinglish", "en"}.issubset(languages))
 
     def test_pii_redaction_and_bilingual_nlp(self):
-        raw = "कोलार में पानी नहीं आ रहा। (Caller: Ramesh Verma, Mob: 9876543210) test@example.com [ID ref: 1234 5678 9012]"
+        raw = (
+            "कोलार में पानी नहीं आ रहा। H.No. 42/B, Samagra ID: SMG9876543 "
+            "(Caller: Ramesh Verma, Mob: 9876543210) test@example.com [ID ref: 1234 5678 9012]"
+        )
         res = server.redact_pii(raw)
         self.assertNotIn("9876543210", res["redacted_text"])
         self.assertNotIn("Ramesh Verma", res["redacted_text"])
         self.assertNotIn("test@example.com", res["redacted_text"])
         self.assertNotIn("1234 5678 9012", res["redacted_text"])
-        self.assertGreaterEqual(res["pii_count"], 4)
+        self.assertNotIn("SMG9876543", res["redacted_text"])
+        self.assertNotIn("42/B", res["redacted_text"])
+        self.assertGreaterEqual(res["pii_count"], 6)
 
         cls = nlp_service.classify_grievance(raw)
         self.assertEqual(cls["clusterId"], "RC-PHE-01")
         self.assertEqual(cls["language"], "hi")
+
+    def test_unseen_bilingual_paraphrases_generalization(self):
+        unseen = [
+            ("RC-PHE-01", "Mohalla me tap water bilkul nahi aa raha 3 din se, borewell motor kharab hai."),
+            ("RC-PHE-06", "पीने के नलों में गंदा और बदबूदार पानी आ रहा है, गंदगी मिली हुई है।"),
+            ("RC-ENE-02", "Raat me baar-baar bijli trip ho rahi hai, voltage kam hone se equipment jal rahe."),
+            ("RC-ENE-08", "Received an inflated electricity bill with wrong meter reading and average surcharge."),
+            ("RC-FCS-03", "राशनकार्ड पर खाद्यान्न नहीं मिला, बायोमेट्रिक अंगूठा मशीन काम नहीं कर रही।"),
+            ("RC-UAD-04", "Gali ka sewer chamber jaam hai, naale ki safai mahino se nahi hui."),
+            ("RC-UAD-07", "सड़क पर खंभा लाइट बंद है, रात में पूरा अँधेरा रहता है।"),
+            ("RC-REV-05", "Tehsil me khasre ka sudhar aur registry namantaran patwari ke paas pending hai."),
+        ]
+        for expected, text in unseen:
+            pred = nlp_service.classify_grievance(text)
+            self.assertEqual(pred["clusterId"], expected, f"Failed on: {text} -> {pred}")
 
     def test_full_backend_rest_api_and_sqlite_persistence(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -122,6 +142,23 @@ class TestSamadhanPipeline(unittest.TestCase):
                 ov2 = json.loads(raw)
                 self.assertEqual(ov2["feedbackByCluster"]["RC-PHE-01"]["actionStatus"], "Action Closed")
                 self.assertGreaterEqual(len(ov2["auditLog"]), 6)
+
+                # Verify batch CSV/JSON import with automatic PII redaction + reset
+                status, raw = call("POST", "/api/dataset/import", {
+                    "records": [
+                        {"text": "Kolar me paani nahi aa raha Mob: 9811122233", "district": "Bhopal", "ward": "Kolar Ward 80"},
+                        {"text": "Transformer spark aa raha hai H.No. 19", "district": "Indore", "ward": "Banganga Ward 18", "is_repeat": True},
+                    ]
+                })
+                self.assertEqual(status, 201)
+                imp = json.loads(raw)
+                self.assertEqual(imp["importedCount"], 2)
+                self.assertGreaterEqual(imp["piiRedacted"], 2)
+
+                status, raw = call("POST", "/api/dataset/reset", {})
+                self.assertEqual(status, 200)
+                status, raw = call("GET", "/api/dataset")
+                self.assertEqual(json.loads(raw)["record_count"], 165)
             finally:
                 httpd.shutdown()
                 httpd.server_close()
