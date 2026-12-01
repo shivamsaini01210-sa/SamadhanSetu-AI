@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SamadhanSetu AI — Grievance Root-Cause Intelligence & Repeat-Complaint Prevention</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Mandatory Governance & Safety Banner -->
+  <div class="guardrail-banner" role="region" aria-label="Governance Guardrails">
+    <span class="guardrail-pill">ADVISORY ONLY</span>
+    <span>
+      <strong>Governance Guardrail Active:</strong> No automated adverse action against complainants or officers. All outputs are PII-redacted, explainable, and require department officer sign-off.
+    </span>
+    <span class="guardrail-right" id="banner-audit-count">Audit Events: 0</span>
+  </div>
+
+  <!-- Top Application Header -->
+  <header class="app-header">
+    <div class="brand-block">
+      <div class="brand-emblem" aria-hidden="true">181</div>
+      <div>
+        <h1>SamadhanSetu AI</h1>
+        <p class="subtitle">
+          Grievance Root-Cause Intelligence &amp; Repeat-Complaint Prevention · MP CM Helpline 181 Pilot
+        </p>
+      </div>
+    </div>
+
+    <div class="header-actions">
+      <div class="pilot-chip" title="5 Pilot Districts across 10 Weeks">
+        <span class="dot-live"></span>
+        5 MP Districts · 165 Grievances
+      </div>
+      <button id="btn-genai-settings" class="btn btn-outline" type="button">
+        <span id="genai-status-dot" class="status-dot local"></span>
+        GenAI Engine: <span id="genai-mode-label">Built-in + Optional Gemini</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Primary Navigation Tabs -->
+  <nav class="tab-nav" aria-label="Primary sections">
+    <button class="tab-btn active" data-tab="overview" type="button">1. Command Overview</button>
+    <button class="tab-btn" data-tab="clusters" type="button">2. Root-Cause Clusters &amp; Interventions</button>
+    <button class="tab-btn" data-tab="geospatial" type="button">3. Geospatial &amp; Duplicate Hotspots</button>
+    <button class="tab-btn" data-tab="intake" type="button">4. Bilingual Intake, STT &amp; PII Guardrail</button>
+    <button class="tab-btn" data-tab="evaluation" type="button">5. Pilot Metrics &amp; Audit Log</button>
+  </nav>
+
+  <main class="container">
+    <!-- Global District & Department Filter Strip -->
+    <section class="filter-bar" aria-label="Dataset Filters">
+      <div class="filter-group">
+        <label for="filter-district">Pilot District</label>
+        <select id="filter-district">
+          <option value="ALL">All 5 Pilot Districts (MP)</option>
+          <option value="Bhopal">Bhopal</option>
+          <option value="Indore">Indore</option>
+          <option value="Jabalpur">Jabalpur</option>
+          <option value="Gwalior">Gwalior</option>
+          <option value="Ujjain">Ujjain</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label for="filter-department">Department</label>
+        <select id="filter-department">
+          <option value="ALL">All Line Departments</option>
+        </select>
+      </div>
+      <div class="filter-meta">
+        <span id="filter-summary-text">Showing 165 de-identified tickets across 8 clusters</span>
+        <button id="btn-reset-filters" class="btn btn-ghost" type="button">Reset</button>
+      </div>
+    </section>
+
+    <!-- TAB 1: COMMAND OVERVIEW -->
+    <section id="tab-overview" class="tab-panel active">
+      <div class="kpi-grid" id="kpi-grid"></div>
+
+      <div class="two-col-grid">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Emerging Issue Trend Alerts</h2>
+              <p class="card-sub">Detected via rolling 3-week spike ratio &amp; Time-to-Identify (TTI)</p>
+            </div>
+            <span class="badge badge-danger" id="alert-count-badge">0 Active Alerts</span>
+          </div>
+          <div id="trend-alerts-list" class="stack-list"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Resolution-Quality Red Flags</h2>
+              <p class="card-sub">Preventing cosmetic closures that trigger 7-day repeat complaints</p>
+            </div>
+            <span class="badge badge-warn">Quality Signal</span>
+          </div>
+          <div id="quality-signals-panel"></div>
+        </article>
+      </div>
+
+      <article class="card mt-16">
+        <div class="card-header">
+          <div>
+            <h2>Prioritized Root-Cause Clusters</h2>
+            <p class="card-sub">Click any cluster to inspect bilingual evidence, GenAI preventive interventions, and officer sign-off</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="overview-cluster-table">
+            <thead>
+              <tr>
+                <th>Cluster ID</th>
+                <th>Department &amp; Likely Root Cause</th>
+                <th>Top Hotspot Ward</th>
+                <th>Tickets</th>
+                <th>Repeat Rate</th>
+                <th>Cosmetic Closures</th>
+                <th>TTI</th>
+                <th>Officer Review</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- TAB 2: ROOT-CAUSE CLUSTERS & INTERVENTIONS -->
+    <section id="tab-clusters" class="tab-panel">
+      <div class="cluster-workspace">
+        <aside class="card cluster-sidebar">
+          <div class="card-header">
+            <h2>Root-Cause Clusters</h2>
+          </div>
+          <div id="cluster-selector-list" class="cluster-selector-list"></div>
+        </aside>
+
+        <div class="cluster-detail" id="cluster-detail-pane"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: GEOSPATIAL & DUPLICATE HOTSPOTS -->
+    <section id="tab-geospatial" class="tab-panel">
+      <div class="two-col-grid geo-layout">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Madhya Pradesh Pilot Geospatial Hotspot Map</h2>
+              <p class="card-sub">Click a district node to drill down into repeat-location density &amp; ward hotspots</p>
+            </div>
+            <span class="badge badge-info">5 Pilot Districts</span>
+          </div>
+          <div class="map-wrap" id="mp-map-container"></div>
+          <div class="map-legend">
+            <span><i class="legend-dot high"></i> Repeat Rate &ge; 58%</span>
+            <span><i class="legend-dot med"></i> Repeat Rate 48–57%</span>
+            <span><i class="legend-dot low"></i> Repeat Rate &lt; 48%</span>
+            <span>Circle size = Grievance volume</span>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2 id="geo-detail-title">Ward-Level Repeat Hotspots</h2>
+              <p class="card-sub" id="geo-detail-sub">Top recurring wards &amp; duplicate cluster concentration</p>
+            </div>
+          </div>
+          <div id="geo-ward-breakdown"></div>
+        </article>
+      </div>
+
+      <article class="card mt-16">
+        <div class="card-header">
+          <div>
+            <h2>Duplicate &amp; Near-Duplicate Detection Explorer</h2>
+            <p class="card-sub">Cross-lingual (Hindi / Hinglish / English) semantic + geo-proximity grouping of recurring tickets</p>
+          </div>
+        </div>
+        <div id="duplicate-pairs-list" class="stack-list"></div>
+      </article>
+    </section>
+
+    <!-- TAB 4: BILINGUAL INTAKE, CONSENTED STT & PII GUARDRAILS -->
+    <section id="tab-intake" class="tab-panel">
+      <div class="two-col-grid">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Bilingual Grievance Intake &amp; Consented Speech-to-Text</h2>
+              <p class="card-sub">Test Hindi, Hinglish, or English complaints with live PII redaction &amp; cluster routing</p>
+            </div>
+          </div>
+
+          <div class="preset-row">
+            <span class="preset-label">Presets:</span>
+            <button class="btn btn-xs btn-outline preset-btn" data-preset="hi_water" type="button">Hindi Water + PII</button>
+            <button class="btn btn-xs btn-outline preset-btn" data-preset="hinglish_power" type="button">Hinglish Power + Reopen</button>
+            <button class="btn btn-xs btn-outline preset-btn" data-preset="en_pds" type="button">English PDS Biometric</button>
+            <button class="btn btn-xs btn-outline preset-btn" data-preset="hi_revenue" type="button">Hindi Mutation Delay</button>
+          </div>
+
+          <!-- Mandatory Speech-to-Text Consent Gate -->
+          <div class="consent-box">
+            <label class="checkbox-label">
+              <input type="checkbox" id="stt-consent-checkbox" />
+              <span>
+                <strong>Consented Speech-to-Text Gate:</strong> Complainant explicitly consented to voice transcription &amp; de-identified root-cause analytics (no biometric/voiceprint retention).
+              </span>
+            </label>
+            <div class="stt-controls">
+              <button id="btn-mic-stt" class="btn btn-sm btn-secondary" type="button" disabled>
+                Start Browser Mic (hi-IN / en-IN)
+              </button>
+              <button id="btn-sim-stt" class="btn btn-sm btn-outline" type="button" disabled>
+                Simulate 181 Call Audio Transcript
+              </button>
+              <span id="stt-status-text" class="muted-text">Consent checkbox required to enable STT</span>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div>
+              <label for="intake-district">District</label>
+              <select id="intake-district">
+                <option value="Bhopal">Bhopal</option>
+                <option value="Indore">Indore</option>
+                <option value="Jabalpur">Jabalpur</option>
+                <option value="Gwalior">Gwalior</option>
+                <option value="Ujjain">Ujjain</option>
+              </select>
+            </div>
+            <div>
+              <label for="intake-ward">Ward / Block</label>
+              <select id="intake-ward"></select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="intake-text">Raw Citizen Grievance Text (Hindi / Hinglish / English)</label>
+            <textarea id="intake-text" rows="4" placeholder="Type or speak a grievance in Hindi, Hinglish, or English..."></textarea>
+          </div>
+
+          <div class="action-row">
+            <button id="btn-analyze-intake" class="btn btn-primary" type="button">Run PII Redaction + NLP Classification</button>
+            <button id="btn-inject-ticket" class="btn btn-success" type="button">Add Safe Ticket to Live Queue</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Live Guardrail &amp; Taxonomy Inspector</h2>
+              <p class="card-sub">Inspect de-identified payload before AI synthesis &amp; duplicate matches</p>
+            </div>
+          </div>
+          <div id="intake-analysis-output"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- TAB 5: PILOT METRICS & AUDIT LOG -->
+    <section id="tab-evaluation" class="tab-panel">
+      <div class="two-col-grid">
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>8–12 Week Pilot Trajectory (Baseline → Shadow → Live)</h2>
+              <p class="card-sub">Tracking repeat-complaint reduction &amp; officer intervention closure rate</p>
+            </div>
+            <span class="badge badge-success">57% Repeat Drop by W10</span>
+          </div>
+          <div id="pilot-chart-container"></div>
+        </article>
+
+        <article class="card">
+          <div class="card-header">
+            <div>
+              <h2>Live Bilingual Taxonomy Classification F1</h2>
+              <p class="card-sub">Computed in real time across all 165 de-identified records</p>
+            </div>
+            <span class="badge badge-info" id="macro-f1-badge">Macro F1: --</span>
+          </div>
+          <div class="table-wrap" id="f1-table-container"></div>
+        </article>
+      </div>
+
+      <article class="card mt-16">
+        <div class="card-header">
+          <div>
+            <h2>Safety, Legal &amp; Model Output Audit Trail</h2>
+            <p class="card-sub">Every PII redaction, STT consent, GenAI synthesis, and officer feedback decision is logged</p>
+          </div>
+          <button id="btn-export-audit" class="btn btn-outline btn-sm" type="button">Export Audit JSON</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table" id="audit-log-table">
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Event Type</th>
+                <th>Actor / Engine</th>
+                <th>PII Guardrail</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+  </main>
+
+  <!-- Optional Gemini API Key Modal (Zero-Login Required; Optional Upgrade) -->
+  <div id="genai-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="genai-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="genai-modal-title">Generative AI Engine Configuration</h2>
+        <button id="btn-close-modal" class="btn btn-ghost" type="button" aria-label="Close">&times;</button>
+      </div>
+      <p class="muted-text">
+        SamadhanSetu AI works out-of-the-box without login using its built-in bilingual Causal Synthesis Engine.
+        Optionally provide a Google Gemini API key to run live <strong>Gemini 2.5 Flash</strong> synthesis on strictly PII-redacted cluster summaries.
+      </p>
+      <div class="form-group mt-12">
+        <label for="gemini-key-input">Optional Gemini API Key (stored only in browser session)</label>
+        <input id="gemini-key-input" type="password" placeholder="AIzaSy... (leave blank for built-in engine)" />
+      </div>
+      <div class="modal-footer">
+        <button id="btn-clear-gemini-key" class="btn btn-outline" type="button">Use Built-in Engine</button>
+        <button id="btn-save-gemini-key" class="btn btn-primary" type="button">Save Engine Setting</button>
+      </div>
+    </div>
+  </div>
+
+  <script defer src="data.js"></script>
+  <script defer src="nlp_engine.js"></script>
+  <script defer src="app.js"></script>
+</body>
+</html>
