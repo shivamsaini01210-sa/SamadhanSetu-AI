@@ -38,16 +38,30 @@
 
 ## Project Structure
 ```text
-├── index.html                  # Zero-login interactive dashboard (static-host ready)
+├── index.html                  # Zero-login interactive dashboard (auto-connects to Python API or static fallback)
 ├── styles.css                  # Responsive civic-intelligence UI styles
 ├── data.js                     # Browser-ready synthetic de-identified CM Helpline 181 dataset
-├── nlp_engine.js               # PII redactor, Hindi/Hinglish/EN NLP, F1 evaluator, GenAI engine
+├── nlp_engine.js               # Client-side NLP, PII redactor & Gemini fallback (for static hosting)
 ├── app.js                      # Dashboard controller, MP SVG map, STT consent & feedback loop
-├── server.py                   # Zero-dependency Python 3.12 HTTP server & PII/dataset API
+├── server.py                   # Zero-dependency Python 3.12 REST API + static web server
+├── backend/
+│   ├── database.py             # SQLite persistence layer (grievances, clusters, feedback, audit_log)
+│   └── nlp_service.py          # Server-side PII redactor, F1 evaluator, duplicate matcher & Gemini API
 ├── scripts/generate_dataset.py # Reproducible dataset generator (JSON, CSV, data.js)
-├── data/                       # Synthetic de-identified JSON & CSV exports
-└── tests/test_pipeline.py      # Python unit & HTTP integration tests
+├── data/                       # Synthetic JSON/CSV exports + auto-created samadhansetu.db
+├── Dockerfile & render.yaml    # One-click backend deployment on Render / Railway / Docker
+└── tests/test_pipeline.py      # Unit & full-stack REST + SQLite integration tests
 ```
+
+## Backend REST API Endpoints (`server.py`)
+- `GET /api/health` — Backend health, SQLite status, and server `GEMINI_API_KEY` check
+- `GET /api/overview` — Live KPIs, analyzed clusters, Macro F1 report, grievances, feedback, and audit log
+- `GET /api/grievances` — Filterable grievances (`?district=&department=&cluster_id=`)
+- `POST /api/grievances/analyze` — PII redaction + Hindi/Hinglish/English taxonomy + duplicate matches
+- `POST /api/grievances` — Redacts PII and persists safe grievance into SQLite + logs audit event
+- `POST /api/clusters/:id/synthesize` — Server-side Gemini 2.5 Flash (or deterministic causal fallback) brief
+- `POST /api/clusters/:id/feedback` — Persists officer review & intervention closure in SQLite
+- `POST /api/stt-consent` & `GET /api/audit` — Consented STT & governance audit trail endpoints
 
 ## Quick Start (Local)
 ```powershell

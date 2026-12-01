@@ -17,6 +17,8 @@
   }
 
   const STATE = {
+    backendConnected: false,
+    serverGeminiConfigured: false,
     tickets: [...DATA.grievances],
     clusters: [],
     selectedClusterId: null,
@@ -452,19 +454,59 @@
       const btn = e.currentTarget;
       btn.disabled = true;
       btn.textContent = "Synthesizing (PII-Redacted)...";
-      const result = await NLP.synthesizeWithGenAI(cluster, STATE.geminiApiKey);
+      let result = null;
+      if (STATE.backendConnected) {
+        try {
+          const res = await fetch(`/api/clusters/${encodeURIComponent(cluster.cluster_id)}/synthesize`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ geminiApiKey: STATE.geminiApiKey })
+          });
+          if (res.ok) {
+            const payload = await res.json();
+            result = payload.brief;
+            if (payload.audit) STATE.auditLog.unshift(payload.audit);
+          }
+        } catch (_err) {
+          // Fall back to client-side engine
+        }
+      }
+      if (!result) {
+        result = await NLP.synthesizeWithGenAI(cluster, STATE.geminiApiKey);
+        logAudit(
+          "GENAI_SYNTHESIS",
+          result.engine,
+          "100% PII Redacted",
+          `Synthesized root-cause brief & interventions for ${cluster.cluster_id} in ${result.latencyMs}ms.`
+        );
+      } else {
+        renderAuditTable();
+        document.getElementById("banner-audit-count").textContent = `Audit Events: ${STATE.auditLog.length}`;
+      }
       STATE.briefCache[cluster.cluster_id] = result;
-      logAudit(
-        "GENAI_SYNTHESIS",
-        result.engine,
-        "100% PII Redacted",
-        `Synthesized root-cause brief & interventions for ${cluster.cluster_id} in ${result.latencyMs}ms.`
-      );
       renderClusterExplorer();
     });
 
-    const saveFeedback = (reviewStatus, actionStatus) => {
+    const saveFeedback = async (reviewStatus, actionStatus) => {
       const note = document.getElementById("officer-note-input").value.trim();
+      if (STATE.backendConnected) {
+        try {
+          const res = await fetch(`/api/clusters/${encodeURIComponent(cluster.cluster_id)}/feedback`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ reviewStatus, actionStatus, officerNote: note })
+          });
+          if (res.ok) {
+            const payload = await res.json();
+            STATE.feedbackByCluster[cluster.cluster_id] = payload.feedback;
+            if (payload.audit) STATE.auditLog.unshift(payload.audit);
+            renderAll();
+            return;
+          }
+        } catch (_err) {
+          // Fallback to local state
+        }
+      }
       STATE.feedbackByCluster[cluster.cluster_id] = {
         reviewStatus,
         actionStatus,
@@ -750,7 +792,20 @@
         ? "Consent verified — STT ready (audio never persisted)"
         : "Consent checkbox required to enable STT";
       if (consented) {
-        logAudit("STT_CONSENT_GRANTED", "Citizen Intake Desk", "Zero Audio Stored", "Explicit consent recorded for Hindi/English speech-to-text.");
+        if (STATE.backendConnected) {
+          fetch("/api/stt-consent", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((d) => {
+              if (d?.audit) {
+                STATE.auditLog.unshift(d.audit);
+                renderAuditTable();
+                document.getElementById("banner-audit-count").textContent = `Audit Events: ${STATE.auditLog.length}`;
+              }
+            })
+            .catch(() => {});
+        } else {
+          logAudit("STT_CONSENT_GRANTED", "Citizen Intake Desk", "Zero Audio Stored", "Explicit consent recorded for Hindi/English speech-to-text.");
+        }
       }
     });
 
@@ -790,10 +845,36 @@
 
     document.getElementById("btn-analyze-intake").addEventListener("click", runIntakeAnalysis);
 
-    document.getElementById("btn-inject-ticket").addEventListener("click", () => {
+    document.getElementById("btn-inject-ticket").addEventListener("click", async () => {
       runIntakeAnalysis();
       const analysis = STATE.lastIntakeAnalysis;
       if (!analysis) return;
+
+      const consented = document.getElementById("stt-consent-checkbox").checked;
+      if (STATE.backendConnected) {
+        try {
+          const res = await fetch("/api/grievances", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: analysis.rawText,
+              district: analysis.district,
+              ward: analysis.ward,
+              stt_consented: consented
+            })
+          });
+          if (res.ok) {
+            const payload = await res.json();
+            STATE.tickets.unshift(payload.ticket);
+            if (payload.audit) STATE.auditLog.unshift(payload.audit);
+            renderAll();
+            alert(`Safe de-identified ticket ${payload.ticket.id} persisted to SQLite (${payload.ticket.true_cluster_id})!`);
+            return;
+          }
+        } catch (_err) {
+          // Fallback to local state
+        }
+      }
 
       const newId = `CM181-2026-${1200 + STATE.tickets.length}`;
       const newTicket = {
@@ -803,8 +884,8 @@
         district: analysis.district,
         ward: analysis.ward,
         language: analysis.cls.language,
-        channel: document.getElementById("stt-consent-checkbox").checked ? "181 Voice (Consented STT)" : "Live Sandbox Intake",
-        stt_consented: document.getElementById("stt-consent-checkbox").checked,
+        channel: consented ? "181 Voice (Consented STT)" : "Live Sandbox Intake",
+        stt_consented: consented,
         raw_text: analysis.pii.redactedText, // Store ONLY redacted text
         true_department: analysis.cls.department,
         true_category: analysis.cls.category,
@@ -948,12 +1029,40 @@
   function updateGenAIStatusUI() {
     const dot = document.getElementById("genai-status-dot");
     const lbl = document.getElementById("genai-mode-label");
-    if (STATE.geminiApiKey) {
+    if (STATE.geminiApiKey || STATE.serverGeminiConfigured) {
       dot.className = "status-dot gemini";
-      lbl.textContent = "Gemini 2.5 Flash Connected";
+      lbl.textContent = STATE.serverGeminiConfigured && !STATE.geminiApiKey
+        ? "Gemini 2.5 Flash (Server Env)"
+        : "Gemini 2.5 Flash Connected";
     } else {
       dot.className = "status-dot local";
       lbl.textContent = "Built-in + Optional Gemini";
+    }
+    const modeText = document.getElementById("backend-mode-text");
+    if (modeText) {
+      modeText.textContent = STATE.backendConnected
+        ? `Python + SQLite API · ${STATE.tickets.length} Grievances`
+        : `Static Client Mode · ${STATE.tickets.length} Grievances`;
+    }
+  }
+
+  async function hydrateFromBackend() {
+    if (window.location.protocol === "file:") return;
+    try {
+      const healthRes = await fetch("/api/health");
+      if (!healthRes.ok) return;
+      const health = await healthRes.json();
+      STATE.backendConnected = health.status === "ok";
+      STATE.serverGeminiConfigured = Boolean(health.geminiConfigured);
+
+      const ovRes = await fetch("/api/overview");
+      if (!ovRes.ok) return;
+      const ov = await ovRes.json();
+      if (Array.isArray(ov.grievances)) STATE.tickets = ov.grievances;
+      if (ov.feedbackByCluster) STATE.feedbackByCluster = ov.feedbackByCluster;
+      if (Array.isArray(ov.auditLog)) STATE.auditLog = ov.auditLog;
+    } catch (_err) {
+      STATE.backendConnected = false;
     }
   }
 
@@ -1031,6 +1140,9 @@
 
     setupIntakeControls();
     renderAll();
+    hydrateFromBackend().then(() => {
+      renderAll();
+    });
   }
 
   document.addEventListener("DOMContentLoaded", init);

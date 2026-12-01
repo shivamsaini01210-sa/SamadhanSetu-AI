@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: samadhansetu-ai
+    env: python
+    buildCommand: "python scripts/generate_dataset.py"
+    startCommand: "python server.py"
+    envVars:
+      - key: PORT
+        value: 8080
